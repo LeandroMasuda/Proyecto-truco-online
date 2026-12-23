@@ -14,6 +14,7 @@ import {
   type VistaJugador,
 } from './partida.ts';
 import type { Jugador } from './reglas.ts';
+import type { LimitePorIp } from './configuracionServidor.ts';
 
 export type AccionCliente =
   | { tipo: 'jugar-carta'; carta: Carta }
@@ -46,6 +47,11 @@ export interface ClienteAServidor {
   ) => void;
 }
 
+interface VentanaSolicitudes {
+  cantidad: number;
+  venceEn: number;
+}
+
 export interface ServidorACliente {
   'partida:estado': (vista: VistaJugador) => void;
   'rival:estado': (aviso: AvisoRival) => void;
@@ -72,6 +78,9 @@ export interface OpcionesServidor {
   azar?: () => number;
   inactividadSalaMs?: number;
   repartoAutomaticoMs?: number;
+  cabeceraIpCliente?: string;
+  limiteCreacionSala?: LimitePorIp;
+  limiteIntentosUnion?: LimitePorIp;
 }
 
 export interface ControlServidor {
@@ -105,6 +114,9 @@ const accionSchema = z.object({ accion: accionClienteSchema }).strict();
 const ALFABETO_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const INACTIVIDAD_POR_DEFECTO_MS = 30 * 60 * 1000;
 const REPARTO_AUTOMATICO_POR_DEFECTO_MS = 4000;
+const LIMITE_CREACION_POR_DEFECTO: LimitePorIp = { maximo: 5, ventanaMs: 60_000 };
+const LIMITE_UNION_POR_DEFECTO: LimitePorIp = { maximo: 10, ventanaMs: 60_000 };
+const LIMPIEZA_LIMITES_MS = 60_000;
 
 function responder<T>(ack: Ack<T> | undefined, respuesta: Respuesta<T>): void {
   if (typeof ack === 'function') ack(respuesta);
@@ -158,21 +170,71 @@ function obtenerError(error: unknown): string {
   return error instanceof Error ? error.message : 'La acción fue rechazada.';
 }
 
+function validarLimite(limite: LimitePorIp, nombre: string): void {
+  if (!Number.isSafeInteger(limite.maximo) || limite.maximo < 1) {
+    throw new Error(`${nombre}.maximo debe ser un entero positivo.`);
+  }
+  if (!Number.isFinite(limite.ventanaMs) || limite.ventanaMs <= 0) {
+    throw new Error(`${nombre}.ventanaMs debe ser un número positivo.`);
+  }
+}
+
+function consumirIntento(
+  ventanas: Map<string, VentanaSolicitudes>,
+  ip: string,
+  limite: LimitePorIp,
+  ahora: number,
+): number {
+  const actual = ventanas.get(ip);
+  if (actual === undefined || actual.venceEn <= ahora) {
+    ventanas.set(ip, { cantidad: 1, venceEn: ahora + limite.ventanaMs });
+    return 0;
+  }
+  if (actual.cantidad >= limite.maximo) return actual.venceEn - ahora;
+  actual.cantidad += 1;
+  return 0;
+}
+
+function obtenerIpCliente(socket: SocketTruco, cabecera?: string): string {
+  const valor = cabecera === undefined ? undefined : socket.handshake.headers[cabecera];
+  const ip = Array.isArray(valor) ? valor[0] : valor;
+  const primeraIp = ip?.split(',')[0]?.trim();
+  return primeraIp !== undefined && primeraIp.length > 0 && primeraIp.length <= 128
+    ? primeraIp
+    : socket.handshake.address;
+}
+
 export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {}): ControlServidor {
   const azar = opciones.azar ?? (() => randomInt(0x1_0000_0000) / 0x1_0000_0000);
   const inactividadMs = opciones.inactividadSalaMs ?? INACTIVIDAD_POR_DEFECTO_MS;
   const repartoAutomaticoMs = opciones.repartoAutomaticoMs ?? REPARTO_AUTOMATICO_POR_DEFECTO_MS;
+  const limiteCreacionSala = opciones.limiteCreacionSala ?? LIMITE_CREACION_POR_DEFECTO;
+  const limiteIntentosUnion = opciones.limiteIntentosUnion ?? LIMITE_UNION_POR_DEFECTO;
   if (!Number.isFinite(inactividadMs) || inactividadMs <= 0) {
     throw new Error('inactividadSalaMs debe ser un número positivo.');
   }
   if (!Number.isFinite(repartoAutomaticoMs) || repartoAutomaticoMs < 0) {
     throw new Error('repartoAutomaticoMs debe ser un número no negativo.');
   }
+  validarLimite(limiteCreacionSala, 'limiteCreacionSala');
+  validarLimite(limiteIntentosUnion, 'limiteIntentosUnion');
 
   const salas = new Map<string, Sala>();
   const sesionesPorToken = new Map<string, JugadorSala>();
   const sesionesPorSocket = new Map<string, JugadorSala>();
+  const intentosCrearSala = new Map<string, VentanaSolicitudes>();
+  const intentosUnirseSala = new Map<string, VentanaSolicitudes>();
   let cerrado = false;
+
+  const timerLimpiezaLimites = setInterval(() => {
+    const ahora = Date.now();
+    for (const ventanas of [intentosCrearSala, intentosUnirseSala]) {
+      for (const [ip, ventana] of ventanas) {
+        if (ventana.venceEn <= ahora) ventanas.delete(ip);
+      }
+    }
+  }, LIMPIEZA_LIMITES_MS);
+  timerLimpiezaLimites.unref?.();
 
   function emitirAviso(sala: Sala, destinatario: Jugador, aviso: AvisoRival): void {
     const sesion = sala.jugadores[destinatario];
@@ -305,6 +367,19 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     payload: unknown,
     ack: Ack<{ codigo: string; token: string }>,
   ): void {
+    const esperaMs = consumirIntento(
+      intentosCrearSala,
+      obtenerIpCliente(socket, opciones.cabeceraIpCliente),
+      limiteCreacionSala,
+      Date.now(),
+    );
+    if (esperaMs > 0) {
+      responder(ack, fallo(
+        'LIMITE_SUPERADO',
+        `Se alcanzó el límite de creación de salas. Intentá de nuevo en ${Math.ceil(esperaMs / 1000)} segundo(s).`,
+      ));
+      return;
+    }
     const parseado = crearSalaSchema.safeParse(payload);
     if (!parseado.success) {
       responder(ack, fallo('MENSAJE_INVALIDO', primerErrorZod(parseado.error)));
@@ -343,6 +418,19 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     payload: unknown,
     ack: Ack<{ token: string }>,
   ): void {
+    const esperaMs = consumirIntento(
+      intentosUnirseSala,
+      obtenerIpCliente(socket, opciones.cabeceraIpCliente),
+      limiteIntentosUnion,
+      Date.now(),
+    );
+    if (esperaMs > 0) {
+      responder(ack, fallo(
+        'LIMITE_SUPERADO',
+        `Se alcanzó el límite de intentos para unirse. Intentá de nuevo en ${Math.ceil(esperaMs / 1000)} segundo(s).`,
+      ));
+      return;
+    }
     const parseado = codigoSalaSchema.safeParse(payload);
     if (!parseado.success) {
       responder(ack, fallo('MENSAJE_INVALIDO', primerErrorZod(parseado.error)));
@@ -531,6 +619,7 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     cerrar(): void {
       if (cerrado) return;
       cerrado = true;
+      clearInterval(timerLimpiezaLimites);
       io.off('connection', manejarConexion);
       for (const codigo of salas.keys()) eliminarSala(codigo);
     },

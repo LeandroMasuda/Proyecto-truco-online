@@ -17,7 +17,7 @@ interface Fixture {
   url: string;
   io: IoServer<ClienteAServidor, ServidorACliente>;
   sockets: SocketCliente[];
-  crearCliente(): Promise<SocketCliente>;
+  crearCliente(cabeceras?: Record<string, string>): Promise<SocketCliente>;
   cerrar(): Promise<void>;
 }
 
@@ -37,11 +37,12 @@ async function iniciarFixture(opciones: Parameters<typeof crearServidorTruco>[1]
     url,
     io,
     sockets,
-    async crearCliente() {
+    async crearCliente(cabeceras) {
       const socket = crearCliente(url, {
         transports: ['websocket'],
         reconnection: false,
         timeout: 1000,
+        ...(cabeceras === undefined ? {} : { extraHeaders: cabeceras }),
       });
       sockets.push(socket);
       await new Promise<void>((resolve, reject) => {
@@ -575,4 +576,69 @@ test('elimina una sala inactiva y sus códigos dejan de aceptar uniones', async 
   const reconectar = await solicitar(otro, 'partida:reconectar', { token: sala.token });
   assert.equal(reconectar.ok, false);
   if (!reconectar.ok) assert.equal(reconectar.error.codigo, 'TOKEN_INVALIDO');
+});
+
+test('limita la creación de salas por IP y libera el cupo al vencer la ventana', async (t) => {
+  const fixture = await iniciarFixture({
+    limiteCreacionSala: { maximo: 1, ventanaMs: 60 },
+  });
+  t.after(() => fixture.cerrar());
+  const cliente0 = await fixture.crearCliente();
+  const cliente1 = await fixture.crearCliente();
+
+  const primera = await solicitar<{ codigo: string; token: string }>(
+    cliente0,
+    'sala:crear',
+    { objetivo: 15 },
+  );
+  assert.equal(primera.ok, true);
+
+  const bloqueada = await solicitar(cliente1, 'sala:crear', { objetivo: 30 });
+  assert.equal(bloqueada.ok, false);
+  if (!bloqueada.ok) assert.equal(bloqueada.error.codigo, 'LIMITE_SUPERADO');
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  const permitida = await solicitar(cliente1, 'sala:crear', { objetivo: 30 });
+  assert.equal(permitida.ok, true);
+});
+
+test('limita por IP los intentos de unirse, aunque el código no exista', async (t) => {
+  const fixture = await iniciarFixture({
+    limiteIntentosUnion: { maximo: 2, ventanaMs: 60_000 },
+  });
+  t.after(() => fixture.cerrar());
+  const creador = await fixture.crearCliente();
+  const invitado = await fixture.crearCliente();
+  const sala = datos(await solicitar<{ codigo: string; token: string }>(
+    creador,
+    'sala:crear',
+    { objetivo: 15 },
+  ));
+  const letraAlternativa = sala.codigo[5] === 'A' ? 'B' : 'A';
+  const codigoInexistente = `${sala.codigo.slice(0, 5)}${letraAlternativa}`;
+
+  for (let intento = 0; intento < 2; intento += 1) {
+    const respuesta = await solicitar(invitado, 'sala:unirse', { codigo: codigoInexistente });
+    assert.equal(respuesta.ok, false);
+    if (!respuesta.ok) assert.equal(respuesta.error.codigo, 'SALA_NO_ENCONTRADA');
+  }
+
+  const limitada = await solicitar(invitado, 'sala:unirse', { codigo: sala.codigo });
+  assert.equal(limitada.ok, false);
+  if (!limitada.ok) assert.equal(limitada.error.codigo, 'LIMITE_SUPERADO');
+});
+
+test('usa la cabecera de IP configurada cuando proviene del proxy confiable', async (t) => {
+  const fixture = await iniciarFixture({
+    cabeceraIpCliente: 'x-real-ip',
+    limiteCreacionSala: { maximo: 1, ventanaMs: 60_000 },
+  });
+  t.after(() => fixture.cerrar());
+  const clienteA = await fixture.crearCliente({ 'x-real-ip': '198.51.100.10' });
+  const clienteB = await fixture.crearCliente({ 'x-real-ip': '198.51.100.11' });
+
+  const salaA = await solicitar(clienteA, 'sala:crear', { objetivo: 15 });
+  const salaB = await solicitar(clienteB, 'sala:crear', { objetivo: 30 });
+  assert.equal(salaA.ok, true);
+  assert.equal(salaB.ok, true);
 });

@@ -1,25 +1,32 @@
 import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
+import { leerConfiguracionServidor, origenPermitido } from './configuracionServidor.ts';
 import { crearServidorTruco } from './servidor.ts';
+import { crearManejadorWeb } from './servidorWeb.ts';
 
-const port = Number(process.env.PORT ?? 3000);
-if (!Number.isInteger(port) || port < 0 || port > 65535) {
-  throw new Error('PORT debe ser un puerto entre 0 y 65535.');
-}
+const configuracion = leerConfiguracionServidor(process.env);
+const directorioWeb = fileURLToPath(new URL('../web/dist/', import.meta.url));
 
-const httpServer = createServer();
-const io = new Server(httpServer);
-const repartoAutomaticoMs = process.env.TRUCO_REPARTO_MS === undefined
-  ? undefined
-  : Number(process.env.TRUCO_REPARTO_MS);
-const control = crearServidorTruco(
-  io,
-  repartoAutomaticoMs === undefined ? {} : { repartoAutomaticoMs },
-);
+const httpServer = createServer(crearManejadorWeb(directorioWeb));
+const io = new Server(httpServer, {
+  cors: { origin: configuracion.origenesPermitidos },
+  allowRequest: (request, callback) => {
+    callback(null, origenPermitido(request.headers.origin, configuracion.origenesPermitidos));
+  },
+});
+const control = crearServidorTruco(io, {
+  repartoAutomaticoMs: configuracion.repartoAutomaticoMs,
+  cabeceraIpCliente: configuracion.cabeceraIpCliente,
+  limiteCreacionSala: configuracion.limiteCreacionSala,
+  limiteIntentosUnion: configuracion.limiteIntentosUnion,
+});
 
-httpServer.listen(port, () => {
+httpServer.listen(configuracion.puerto, () => {
   const address = httpServer.address();
-  const actualPort = typeof address === 'object' && address !== null ? address.port : port;
+  const actualPort = typeof address === 'object' && address !== null
+    ? address.port
+    : configuracion.puerto;
   console.log(`Servidor de truco escuchando en el puerto ${actualPort}.`);
 });
 

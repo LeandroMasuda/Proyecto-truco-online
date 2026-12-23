@@ -5,12 +5,16 @@
   "scripts": {
     "test": "tsx --test test/*.test.ts web/test/*.test.ts",
     "test:web": "tsx --test web/test/*.test.ts",
+    "typecheck": "tsc --noEmit && npm run web:typecheck",
     "demo": "tsx src/demo.ts",
     "server": "tsx src/server.ts",
     "web:dev": "vite web --config web/vite.config.ts",
     "web:build": "tsc --project web/tsconfig.json && vite build web --config web/vite.config.ts",
     "web:preview": "vite preview web --config web/vite.config.ts",
     "web:typecheck": "tsc --noEmit --project web/tsconfig.json"
+  },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
