@@ -98,6 +98,21 @@ function esperarDesconexion(socket: SocketCliente, timeoutMs = 2000): Promise<vo
   });
 }
 
+async function afirmarSinRondaNueva(
+  socket: SocketCliente,
+  ronda: number,
+  duracionMs: number,
+): Promise<void> {
+  let recibida = false;
+  const escuchar = (vista: VistaJugador) => {
+    if (vista.ronda === ronda) recibida = true;
+  };
+  socket.on('partida:estado', escuchar);
+  await new Promise((resolve) => setTimeout(resolve, duracionMs));
+  socket.off('partida:estado', escuchar);
+  assert.equal(recibida, false, `La ronda ${ronda} no debía repartirse todavía.`);
+}
+
 async function crearPartidaEnRed(
   fixture: Fixture,
   objetivo: 15 | 30 = 15,
@@ -144,6 +159,7 @@ async function terminarRondaPorNoQuiero(
   cliente0: SocketCliente,
   cliente1: SocketCliente,
   vistaInicial: VistaJugador,
+  faseFinal: 'entre-rondas' | 'partida-terminada' = 'entre-rondas',
 ): Promise<[VistaJugador, VistaJugador]> {
   const llamador = vistaInicial.turno;
   const socketLlamador = llamador === 0 ? cliente0 : cliente1;
@@ -162,19 +178,55 @@ async function terminarRondaPorNoQuiero(
   const estadoFinalLlamador = esperarEvento<VistaJugador>(
     socketLlamador,
     'partida:estado',
-    (vista) => vista.fase === 'entre-rondas',
+    (vista) => vista.fase === faseFinal,
   );
   const estadoFinalRespondedor = esperarEvento<VistaJugador>(
     socketRespondedor,
     'partida:estado',
-    (vista) => vista.fase === 'entre-rondas',
+    (vista) => vista.fase === faseFinal,
   );
   datos(await solicitar(socketRespondedor, 'partida:accion', {
     accion: { tipo: 'responder-truco', acepta: false },
   }));
   const vistas = await Promise.all([estadoFinalLlamador, estadoFinalRespondedor]);
-  assert.equal(vistas[0].fase, 'entre-rondas');
-  assert.equal(vistas[1].fase, 'entre-rondas');
+  assert.equal(vistas[0].fase, faseFinal);
+  assert.equal(vistas[1].fase, faseFinal);
+  return llamador === 0 ? [vistas[0], vistas[1]] : [vistas[1], vistas[0]];
+}
+
+async function terminarRondaPorValeCuatro(
+  cliente0: SocketCliente,
+  cliente1: SocketCliente,
+  vistaInicial: VistaJugador,
+  faseFinal: 'entre-rondas' | 'partida-terminada',
+): Promise<[VistaJugador, VistaJugador]> {
+  const llamador = vistaInicial.turno;
+  const socketLlamador = llamador === 0 ? cliente0 : cliente1;
+  const socketRespondedor = llamador === 0 ? cliente1 : cliente0;
+  datos(await solicitar(socketLlamador, 'partida:accion', {
+    accion: { tipo: 'cantar-truco', canto: 'truco' },
+  }));
+  datos(await solicitar(socketRespondedor, 'partida:accion', {
+    accion: { tipo: 'cantar-truco', canto: 'retruco' },
+  }));
+  datos(await solicitar(socketLlamador, 'partida:accion', {
+    accion: { tipo: 'cantar-truco', canto: 'vale-cuatro' },
+  }));
+
+  const estadoFinalLlamador = esperarEvento<VistaJugador>(
+    socketLlamador,
+    'partida:estado',
+    (vista) => vista.fase === faseFinal,
+  );
+  const estadoFinalRespondedor = esperarEvento<VistaJugador>(
+    socketRespondedor,
+    'partida:estado',
+    (vista) => vista.fase === faseFinal,
+  );
+  datos(await solicitar(socketRespondedor, 'partida:accion', {
+    accion: { tipo: 'responder-truco', acepta: false },
+  }));
+  const vistas = await Promise.all([estadoFinalLlamador, estadoFinalRespondedor]);
   return llamador === 0 ? [vistas[0], vistas[1]] : [vistas[1], vistas[0]];
 }
 
@@ -261,7 +313,7 @@ test('valida la forma de cada mensaje de sala, sesión y ronda', async (t) => {
 });
 
 test('ronda:lista exige la ronda actual, es idempotente y avisa al rival sin cartas', async (t) => {
-  const fixture = await iniciarFixture({ repartoAutomaticoMs: 1000 });
+  const fixture = await iniciarFixture({ repartoAutomaticoMs: 500 });
   t.after(() => fixture.cerrar());
   const partida = await crearPartidaEnRed(fixture);
   const fueraDeFase = await solicitar(partida.cliente0, 'ronda:lista', { ronda: 1 });
@@ -273,8 +325,12 @@ test('ronda:lista exige la ronda actual, es idempotente y avisa al rival sin car
   assert.equal(rondaDesactualizada.ok, false);
   if (!rondaDesactualizada.ok) assert.equal(rondaDesactualizada.error.codigo, 'RONDA_DESACTUALIZADA');
   let avisosListo = 0;
+  let estadosRondaDos = 0;
   partida.cliente1.on('rival:estado', (aviso: AvisoRival) => {
     if (aviso.tipo === 'listo') avisosListo += 1;
+  });
+  partida.cliente0.on('partida:estado', (vista: VistaJugador) => {
+    if (vista.ronda === 2) estadosRondaDos += 1;
   });
   const avisoListo = esperarEvento<AvisoRival>(
     partida.cliente1,
@@ -316,6 +372,8 @@ test('ronda:lista exige la ronda actual, es idempotente y avisa al rival sin car
   const [vista0, vista1] = await Promise.all([rondaNueva0, rondaNueva1]);
   assert.equal(vista0.fase, 'jugando-baza');
   assert.equal(vista1.fase, 'jugando-baza');
+  await new Promise((resolve) => setTimeout(resolve, 550));
+  assert.equal(estadosRondaDos, 1);
 
   const repetidoViejo = await solicitar(partida.cliente0, 'ronda:lista', { ronda: 1 });
   assert.equal(repetidoViejo.ok, false);
@@ -323,7 +381,7 @@ test('ronda:lista exige la ronda actual, es idempotente y avisa al rival sin car
 });
 
 test('la ronda se reparte automáticamente aunque ninguno emita ronda:lista', async (t) => {
-  const fixture = await iniciarFixture({ repartoAutomaticoMs: 200 });
+  const fixture = await iniciarFixture({ repartoAutomaticoMs: 250 });
   t.after(() => fixture.cerrar());
   const partida = await crearPartidaEnRed(fixture);
   const siguiente0 = esperarEvento<VistaJugador>(
@@ -337,9 +395,97 @@ test('la ronda se reparte automáticamente aunque ninguno emita ronda:lista', as
     (vista) => vista.ronda === 2,
   );
   await terminarRondaPorNoQuiero(partida.cliente0, partida.cliente1, partida.vista0);
+  await afirmarSinRondaNueva(partida.cliente0, 2, 80);
   const [vista0, vista1] = await Promise.all([siguiente0, siguiente1]);
   assert.equal(vista0.ronda, 2);
   assert.equal(vista1.ronda, 2);
+});
+
+test('pausa el reparto si alguien se desconecta y reinicia la espera al reconectar', async (t) => {
+  const pausaMs = 250;
+  const fixture = await iniciarFixture({ repartoAutomaticoMs: pausaMs });
+  t.after(() => fixture.cerrar());
+  const partida = await crearPartidaEnRed(fixture);
+  await terminarRondaPorNoQuiero(partida.cliente0, partida.cliente1, partida.vista0);
+
+  const avisoDesconexion = esperarEvento<AvisoRival>(
+    partida.cliente0,
+    'rival:estado',
+    (aviso) => aviso.tipo === 'desconectado',
+  );
+  partida.cliente1.disconnect();
+  await avisoDesconexion;
+  await afirmarSinRondaNueva(partida.cliente0, 2, pausaMs + 50);
+
+  const clienteReconectado = await fixture.crearCliente();
+  const estadoReconectado = esperarEvento<VistaJugador>(
+    clienteReconectado,
+    'partida:estado',
+    (vista) => vista.fase === 'entre-rondas',
+  );
+  const siguiente0 = esperarEvento<VistaJugador>(
+    partida.cliente0,
+    'partida:estado',
+    (vista) => vista.ronda === 2,
+  );
+  const siguiente1 = esperarEvento<VistaJugador>(
+    clienteReconectado,
+    'partida:estado',
+    (vista) => vista.ronda === 2,
+  );
+  datos(await solicitar(clienteReconectado, 'partida:reconectar', { token: partida.token1 }));
+  assert.equal((await estadoReconectado).ronda, 1);
+  await afirmarSinRondaNueva(partida.cliente0, 2, 80);
+  const [vista0, vista1] = await Promise.all([siguiente0, siguiente1]);
+  assert.equal(vista0.ronda, 2);
+  assert.equal(vista1.ronda, 2);
+});
+
+test('no reparte una ronda dos veces ni después de terminar la partida', async (t) => {
+  const fixture = await iniciarFixture({ repartoAutomaticoMs: 80 });
+  t.after(() => fixture.cerrar());
+  const partida = await crearPartidaEnRed(fixture);
+  let vista0 = partida.vista0;
+
+  for (let ronda = 1; ronda <= 9; ronda += 1) {
+    if (ronda < 9) {
+      const proximaRonda0 = esperarEvento<VistaJugador>(
+        partida.cliente0,
+        'partida:estado',
+        (vista) => vista.ronda === ronda + 1,
+      );
+      const proximaRonda1 = esperarEvento<VistaJugador>(
+        partida.cliente1,
+        'partida:estado',
+        (vista) => vista.ronda === ronda + 1,
+      );
+      await terminarRondaPorValeCuatro(
+        partida.cliente0,
+        partida.cliente1,
+        vista0,
+        'entre-rondas',
+      );
+      const [vistaNueva0, vistaNueva1] = await Promise.all([proximaRonda0, proximaRonda1]);
+      assert.equal(vistaNueva0.ronda, ronda + 1);
+      assert.equal(vistaNueva1.ronda, ronda + 1);
+      vista0 = vistaNueva0;
+    } else {
+      const [final0] = await terminarRondaPorValeCuatro(
+        partida.cliente0,
+        partida.cliente1,
+        vista0,
+        'partida-terminada',
+      );
+      assert.ok(final0.ganadorPartida !== null);
+      assert.equal(final0.ronda, 9);
+      assert.equal(Math.max(...final0.tantos), 15);
+    }
+  }
+
+  const rondaTrasFin = await solicitar(partida.cliente0, 'ronda:lista', { ronda: 9 });
+  assert.equal(rondaTrasFin.ok, false);
+  if (!rondaTrasFin.ok) assert.equal(rondaTrasFin.error.codigo, 'FASE_INVALIDA');
+  await afirmarSinRondaNueva(partida.cliente0, 10, 100);
 });
 
 test('notifica desconexión y reconexión; el token devuelve el asiento y la vista privada', async (t) => {

@@ -9,7 +9,13 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) {
 
 const httpServer = createServer();
 const io = new Server(httpServer);
-const control = crearServidorTruco(io);
+const repartoAutomaticoMs = process.env.TRUCO_REPARTO_MS === undefined
+  ? undefined
+  : Number(process.env.TRUCO_REPARTO_MS);
+const control = crearServidorTruco(
+  io,
+  repartoAutomaticoMs === undefined ? {} : { repartoAutomaticoMs },
+);
 
 httpServer.listen(port, () => {
   const address = httpServer.address();

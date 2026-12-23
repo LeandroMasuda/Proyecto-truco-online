@@ -104,7 +104,7 @@ const accionSchema = z.object({ accion: accionClienteSchema }).strict();
 
 const ALFABETO_CODIGO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const INACTIVIDAD_POR_DEFECTO_MS = 30 * 60 * 1000;
-const REPARTO_AUTOMATICO_POR_DEFECTO_MS = 1500;
+const REPARTO_AUTOMATICO_POR_DEFECTO_MS = 4000;
 
 function responder<T>(ack: Ack<T> | undefined, respuesta: Respuesta<T>): void {
   if (typeof ack === 'function') ack(respuesta);
@@ -219,6 +219,20 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     sala.timerInactividad.unref?.();
   }
 
+  function ambosConectados(sala: Sala): boolean {
+    return sala.jugadores.every(
+      (sesion) => sesion !== null
+        && sesion.socketId !== null
+        && io.sockets.sockets.has(sesion.socketId),
+    );
+  }
+
+  function pausarReparto(sala: Sala): void {
+    if (sala.estado?.fase !== 'entre-rondas' || sala.timerReparto === null) return;
+    clearTimeout(sala.timerReparto);
+    sala.timerReparto = null;
+  }
+
   function enviarEstadoRivalActual(sala: Sala, sesion: JugadorSala, socket: SocketTruco): void {
     const rival = sala.jugadores[sesion.jugador === 0 ? 1 : 0];
     if (rival === null) return;
@@ -236,7 +250,7 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
 
   function repartirSiguienteRonda(sala: Sala): void {
     const estado = sala.estado;
-    if (estado === null || estado.fase !== 'entre-rondas') return;
+    if (estado === null || estado.fase !== 'entre-rondas' || !ambosConectados(sala)) return;
     if (sala.timerReparto !== null) clearTimeout(sala.timerReparto);
     sala.timerReparto = null;
     const manos = repartir(mezclar(crearMazo(), azar));
@@ -250,6 +264,10 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
 
   function programarRepartoAutomatico(sala: Sala, ronda: number): void {
     if (sala.timerReparto !== null) clearTimeout(sala.timerReparto);
+    sala.timerReparto = null;
+    if (sala.estado?.fase !== 'entre-rondas' || sala.estado.ronda !== ronda || !ambosConectados(sala)) {
+      return;
+    }
     sala.timerReparto = setTimeout(() => {
       if (sala.estado?.fase === 'entre-rondas' && sala.estado.ronda === ronda) {
         repartirSiguienteRonda(sala);
@@ -278,6 +296,7 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     const sala = buscarSala(sesion);
     if (sala === undefined) return;
     tocarSala(sala);
+    pausarReparto(sala);
     emitirAviso(sala, sesion.jugador === 0 ? 1 : 0, { tipo: 'desconectado' });
   }
 
@@ -402,6 +421,9 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
       socket.emit('partida:estado', verPartida(sala.estado, sesion.jugador));
     }
     enviarEstadoRivalActual(sala, sesion, socket);
+    if (sala.estado?.fase === 'entre-rondas') {
+      programarRepartoAutomatico(sala, sala.estado.ronda);
+    }
     responder(ack, exito({ codigo: sala.codigo }));
   }
 
@@ -484,7 +506,7 @@ export function crearServidorTruco(io: IoTruco, opciones: OpcionesServidor = {})
     });
     const ambosListos = sala.jugadores.every(
       (jugador) => jugador !== null && jugador.listoParaRonda === sala.estado?.ronda,
-    );
+    ) && ambosConectados(sala);
     const ronda = sala.estado.ronda;
     responder(ack, exito({ ronda, yaEstabaListo: false }));
     if (ambosListos) repartirSiguienteRonda(sala);
