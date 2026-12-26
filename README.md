@@ -5,6 +5,13 @@ mezcla y reparte, valida cada acción y envía a cada jugador únicamente su vis
 privada. Las salas y las sesiones viven en memoria y se pierden cuando el
 proceso se reinicia.
 
+## Créditos de las cartas
+
+Las imágenes de la baraja son recortes de [Spanish deck Fournier.jpg](https://commons.wikimedia.org/wiki/File:Spanish_deck_Fournier.jpg),
+fotografía de [Cantabrucu](https://commons.wikimedia.org/wiki/User:Cantabrucu),
+publicada bajo [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/deed.es).
+Los recortes están en `web/public/cartas/`.
+
 ## Cómo jugar
 
 1. Un jugador crea una sala y elige jugar a 15 o 30 puntos.

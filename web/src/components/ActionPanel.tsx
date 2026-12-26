@@ -40,9 +40,9 @@ function BotonesAccion({
       {acciones.map((accion, indice) => (
         <button
           key={claveAccion(accion, indice)}
-          className={accion.tipo === 'responder-envido' || accion.tipo === 'responder-truco'
-            ? 'boton-respuesta'
-            : 'boton-secundario'}
+          className={`boton-accion ${accion.tipo === 'responder-envido' || accion.tipo === 'responder-truco'
+            ? accion.acepta ? 'boton-quiere' : 'boton-respuesta'
+            : 'boton-secundario'}`}
           type="button"
           disabled={ocupado}
           onClick={() => alElegir(accion)}
@@ -71,21 +71,11 @@ export function ActionPanel({
     (accion) => accion.tipo === 'cantar-truco' || accion.tipo === 'responder-truco',
   );
   const irse = acciones.find((accion) => accion.tipo === 'irse-al-mazo');
-  const puedeResponder = respuestasEnvido.length > 0 || accionesTruco.some(
-    (accion) => accion.tipo === 'responder-truco',
-  );
-  const esMiTurno = vista.turno === vista.jugador;
-  const puedeElegir = acciones.some((accion) => accion.tipo !== 'jugar-carta');
 
   return (
     <section className="panel panel-acciones" aria-label="Acciones disponibles">
       <div className="encabezado-acciones">
-        <div>
-          <p className="sobretitulo">TU JUGADA</p>
-          <h2>
-            {puedeResponder ? 'Respondé el canto' : puedeElegir && esMiTurno ? 'Elegí una acción' : 'Esperá tu turno'}
-          </h2>
-        </div>
+        <h2>Acciones</h2>
         {ocupado && <span className="esperando-respuesta">Esperando respuesta…</span>}
       </div>
 
@@ -114,12 +104,6 @@ export function ActionPanel({
         <div className="grupo-acciones accion-riesgo">
           <BotonesAccion acciones={[irse]} ocupado={ocupado} alElegir={alElegir} />
         </div>
-      )}
-
-      {acciones.filter((accion) => accion.tipo !== 'jugar-carta').length === 0 && (
-        <p className="texto-secundario">
-          {vista.fase === 'entre-rondas' ? 'La próxima ronda empieza automáticamente.' : 'Esperando al rival.'}
-        </p>
       )}
     </section>
   );

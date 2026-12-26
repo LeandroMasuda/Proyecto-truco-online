@@ -7,11 +7,23 @@ const nombrePalo: Record<Carta['palo'], string> = {
   copa: 'Copa',
 };
 
-export function CartaVisual({ carta }: { carta: Carta }) {
+function valorCarta(numero: Carta['numero']): string {
+  if (numero === 10) return 'Sota';
+  if (numero === 11) return 'Caballo';
+  if (numero === 12) return 'Rey';
+  return String(numero);
+}
+
+export function CartaVisual({ carta, compacta = false }: { carta: Carta; compacta?: boolean }) {
+  const nombre = `${valorCarta(carta.numero)} de ${nombrePalo[carta.palo]}`;
   return (
-    <span className={`carta carta-${carta.palo}`} aria-label={`${carta.numero} de ${nombrePalo[carta.palo]}`}>
-      <strong>{carta.numero}</strong>
-      <small>{nombrePalo[carta.palo]}</small>
+    <span className={`carta${compacta ? ' carta-compacta' : ''}`}>
+      <img
+        src={`/cartas/${carta.palo}-${carta.numero}.jpg`}
+        alt={nombre}
+        draggable={false}
+        decoding="async"
+      />
     </span>
   );
 }

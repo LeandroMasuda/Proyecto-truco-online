@@ -35,37 +35,20 @@ export function ResultadoEnvidoVisible({ vista }: { vista: VistaJugador }) {
 export function EstadoCantos({ vista }: { vista: VistaJugador }) {
   const envido = vista.envidoPendiente;
   const truco = vista.trucoPendiente;
+  if (envido === null && truco === null) return null;
+
   return (
-    <section className="panel panel-cantos">
-      <p className="sobretitulo">CANTOS</p>
-      <ResultadoEnvidoVisible vista={vista} />
+    <section className="panel-cantos" aria-live="polite">
       {envido !== null ? (
-        <div>
-          <h2>Envido pendiente</h2>
-          <p>{envido.cantos.map((canto) => nombreEnvido[canto]).join(' + ')}</p>
-          <p className="texto-secundario">
-            {envido.debeResponder === vista.jugador ? 'Te toca responder.' : 'Esperando respuesta del rival.'}
-          </p>
+        <>
+          <strong>{envido.cantos.map((canto) => nombreEnvido[canto]).join(' + ')}</strong>
           {truco !== null && (
-            <p className="aviso-prioridad">
-              El envido está primero. Después se retoma: {nombreNivel(truco.nivelPropuesto)}.
-            </p>
+            <small>El envido está primero; después se retoma {nombreNivel(truco.nivelPropuesto)}.</small>
           )}
-        </div>
+        </>
       ) : truco !== null ? (
-        <div>
-          <h2>{nombreNivel(truco.nivelPropuesto)} pendiente</h2>
-          <p>
-            {truco.debeResponder === vista.jugador ? 'Te toca responder.' : 'Esperando respuesta del rival.'}
-          </p>
-          <p className="texto-secundario">Nivel aceptado: {vista.nivelTrucoAceptado} punto(s).</p>
-        </div>
-      ) : (
-        <div>
-          <h2>{nombreNivel(vista.nivelTrucoAceptado)}</h2>
-          <p className="texto-secundario">Apuesta actual: {vista.nivelTrucoAceptado} punto(s).</p>
-        </div>
-      )}
+        <strong>{nombreNivel(truco.nivelPropuesto)}</strong>
+      ) : null}
     </section>
   );
 }

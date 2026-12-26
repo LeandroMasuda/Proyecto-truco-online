@@ -15,6 +15,35 @@ function textoAvisoRival(aviso: AvisoRival | null): string {
   return `El rival está listo para la ronda ${aviso.ronda}`;
 }
 
+function textoTurno(vista: VistaJugador): string {
+  if (vista.fase === 'entre-rondas') return 'Ronda terminada';
+  if (vista.envidoPendiente !== null) {
+    return vista.envidoPendiente.debeResponder === vista.jugador
+      ? 'Te toca responder el envido'
+      : 'El rival responde el envido';
+  }
+  if (vista.trucoPendiente !== null) {
+    return vista.trucoPendiente.debeResponder === vista.jugador
+      ? 'Te toca responder el truco'
+      : 'El rival responde el truco';
+  }
+  return vista.turno === vista.jugador ? 'Te toca jugar' : 'Turno del rival';
+}
+
+function CartasRival({ cantidad }: { cantidad: number }) {
+  const cartas = Array.from({ length: Math.max(0, Math.min(3, cantidad)) }, (_, indice) => indice);
+  return (
+    <section className="cartas-rival" aria-label={`${cantidad} cartas del rival boca abajo`}>
+      <div className="dorso-mano">
+        {cartas.map((indice) => (
+          <span className="dorso-carta" key={indice} aria-hidden="true" />
+        ))}
+        {cantidad === 0 && <span className="texto-secundario">Sin cartas</span>}
+      </div>
+    </section>
+  );
+}
+
 function ResultadoRonda({
   vista,
   listo,
@@ -31,11 +60,11 @@ function ResultadoRonda({
     <section className="resultado-ronda" aria-live="polite">
       <div>
         <p className="sobretitulo">RONDA {vista.ronda}</p>
-        <h2>{vista.ganadorRonda === vista.jugador ? 'Ganaste la ronda' : 'El rival ganó la ronda'}</h2>
-        <p>La próxima ronda empieza automáticamente.</p>
+        <h2>{vista.ganadorRonda === vista.jugador ? 'Ganaste la ronda' : 'Ganó el rival'}</h2>
+        <p>La siguiente empieza automáticamente.</p>
       </div>
       <button
-        className="boton-principal"
+        className="boton-principal boton-listo"
         type="button"
         disabled={listo || ocupado}
         onClick={() => void marcarListo()}
@@ -60,7 +89,7 @@ function FinPartida({ vista }: { vista: VistaJugador }) {
         <span>Vos <strong>{vista.tantos[vista.jugador]}</strong></span>
         <span>Rival <strong>{vista.tantos[rival]}</strong></span>
       </div>
-      <p className="texto-secundario">Podés cerrar esta pestaña. La sala se limpiará por inactividad.</p>
+      <p className="texto-secundario">La partida terminó. Podés cerrar esta pestaña.</p>
     </section>
   );
 }
@@ -94,6 +123,14 @@ export function GameScreen({
 }) {
   const acciones = accionesDisponibles(vista);
   const fin = vista.fase === 'partida-terminada';
+  const turnoPropio = vista.envidoPendiente?.debeResponder === vista.jugador
+    || vista.trucoPendiente?.debeResponder === vista.jugador
+    || (vista.envidoPendiente === null && vista.trucoPendiente === null && vista.turno === vista.jugador);
+  const hayCantoPendiente = vista.envidoPendiente !== null || vista.trucoPendiente !== null;
+  const hayCantosEnvido = acciones.some((accion) => accion.tipo === 'cantar-envido');
+  const mostrarResultadoEnvido = !hayCantoPendiente
+    && !hayCantosEnvido
+    && vista.resultadoEnvido !== null;
 
   return (
     <main className="partida">
@@ -122,13 +159,23 @@ export function GameScreen({
       ) : (
         <>
           <Marcador vista={vista} />
-          <section className="estado-turno">
-            <span className="punto-turno" aria-hidden="true" />
-            {vista.fase === 'entre-rondas'
-              ? 'Ronda terminada'
-              : vista.turno === vista.jugador ? 'Te toca jugar' : 'Turno del rival'}
+          <section className={`estado-turno${turnoPropio ? ' turno-propio' : ''}`} aria-live="polite">
+            <span aria-hidden="true">{turnoPropio ? '▶' : '⌛'}</span>
+            <strong>{textoTurno(vista)}</strong>
           </section>
-          <EstadoCantos vista={vista} />
+          {avisoRival?.tipo === 'desconectado' && (
+            <aside className="aviso-rival-desconectado" role="status">
+              <strong>El rival se desconectó.</strong>
+              <span>La partida queda pausada hasta que vuelva.</span>
+            </aside>
+          )}
+          <CartasRival cantidad={vista.cartasRivalSinJugar} />
+          {hayCantoPendiente && <EstadoCantos vista={vista} />}
+          {mostrarResultadoEnvido && (
+            <div className="resultado-envido-mesa" aria-live="polite">
+              <ResultadoEnvidoVisible vista={vista} />
+            </div>
+          )}
           <Mesa vista={vista} />
           <ManoPropia
             vista={vista}
@@ -136,18 +183,19 @@ export function GameScreen({
             ocupado={ocupado}
             alElegir={(accion) => void enviarAccion(accion)}
           />
-          <ActionPanel
-            vista={vista}
-            acciones={acciones}
-            ocupado={ocupado}
-            alElegir={(accion) => void enviarAccion(accion)}
-          />
-          {vista.fase === 'entre-rondas' && (
+          {vista.fase === 'entre-rondas' ? (
             <ResultadoRonda
               vista={vista}
               listo={listoEnRonda === vista.ronda}
               ocupado={ocupado}
               marcarListo={marcarListo}
+            />
+          ) : (
+            <ActionPanel
+              vista={vista}
+              acciones={acciones}
+              ocupado={ocupado}
+              alElegir={(accion) => void enviarAccion(accion)}
             />
           )}
         </>
