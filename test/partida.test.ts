@@ -42,14 +42,10 @@ function conTantos(estado: EstadoPartida, tantos: [number, number]): EstadoParti
   return { ...estado, tantos };
 }
 
-test('el segundo jugador puede cantar envido después de la carta del mano, pero no después de jugar la suya', () => {
+test('el segundo jugador puede cantar envido después de la carta del mano', () => {
   let estado = jugar(nueva(), 0, mano0[0]);
   estado = cantoEnvido(estado, 1, 'envido');
   assert.equal(estado.fase, 'esperando-envido');
-  assert.throws(
-    () => cantoEnvido(estado, 0, 'real-envido'),
-    /después de jugar una carta|turno/i,
-  );
   assert.equal(responderEnvido(estado, 0, true).envidoCerrado, true);
 });
 
@@ -92,12 +88,39 @@ test('no querer envido paga lo acumulado antes del último canto y 1 si era el p
   let estado = cantoEnvido(nueva(), 0, 'envido');
   estado = responderEnvido(estado, 1, false);
   assert.deepEqual(estado.tantos, [1, 0]);
+  assert.deepEqual(estado.resultadoEnvido, {
+    tipo: 'no-querido',
+    ganador: 0,
+    puntos: 1,
+  });
 
   estado = cantoEnvido(nueva(), 0, 'envido');
   estado = cantoEnvido(estado, 1, 'envido');
   estado = cantoEnvido(estado, 0, 'real-envido');
   estado = responderEnvido(estado, 1, false);
   assert.deepEqual(estado.tantos, [4, 0]);
+  assert.deepEqual(estado.resultadoEnvido, {
+    tipo: 'no-querido',
+    ganador: 0,
+    puntos: 4,
+  });
+});
+
+test('quien ya jugó puede subir un envido que le cantaron', () => {
+  let estado = jugar(nueva(), 0, mano0[0]);
+  estado = cantoEnvido(estado, 1, 'envido');
+  estado = cantoEnvido(estado, 0, 'real-envido');
+  assert.deepEqual(estado.envidoPendiente?.cantos, ['envido', 'real-envido']);
+  assert.equal(estado.envidoPendiente?.debeResponder, 1);
+});
+
+test('no se puede cantar envido después de real envido', () => {
+  let estado = cantoEnvido(nueva(), 0, 'envido');
+  estado = cantoEnvido(estado, 1, 'real-envido');
+  assert.throws(
+    () => cantoEnvido(estado, 0, 'envido'),
+    /después de real envido/i,
+  );
 });
 
 test('envido más real envido aceptados suman 5 puntos', () => {
@@ -105,6 +128,36 @@ test('envido más real envido aceptados suman 5 puntos', () => {
   estado = cantoEnvido(estado, 1, 'real-envido');
   estado = responderEnvido(estado, 0, true);
   assert.deepEqual(estado.tantos, [5, 0]);
+});
+
+test('falta envido querida suma solo lo que falta para llegar al objetivo', () => {
+  let estado = conTantos(nueva(15), [10, 8]);
+  estado = cantoEnvido(estado, 0, 'envido');
+  estado = cantoEnvido(estado, 1, 'real-envido');
+  estado = cantoEnvido(estado, 0, 'falta-envido');
+  estado = responderEnvido(estado, 1, true);
+  assert.deepEqual(estado.tantos, [15, 8]);
+  assert.equal(estado.ganadorPartida, 0);
+});
+
+test('guarda y muestra el resultado querido sin revelar las cartas del rival', () => {
+  let estado = cantoEnvido(nueva(), 0, 'envido');
+  estado = responderEnvido(estado, 1, true);
+
+  const esperado = {
+    tipo: 'querido',
+    ganador: 0,
+    tantosGanador: 33,
+    puntos: 2,
+  };
+  assert.deepEqual(estado.resultadoEnvido, esperado);
+
+  const vistaRival = verPartida(estado, 1);
+  assert.deepEqual(vistaRival.resultadoEnvido, esperado);
+  assert.equal('manosOriginales' in vistaRival, false);
+  assert.equal('cartasRestantes' in vistaRival, false);
+  assert.deepEqual(vistaRival.cartasPropiasSinJugar, mano1);
+  assert.equal(JSON.stringify(vistaRival).includes(JSON.stringify(mano0[0])), false);
 });
 
 test('valida los límites de las combinaciones y falta envido solo como último canto', () => {

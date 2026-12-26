@@ -3,7 +3,7 @@ import type { VistaJugador } from '../../../src/partida.ts';
 import { accionesDisponibles } from '../domain/accionesDisponibles.ts';
 import { ActionPanel } from './ActionPanel.tsx';
 import { AvisoError } from './AvisoError.tsx';
-import { EstadoCantos } from './EstadoCantos.tsx';
+import { EstadoCantos, ResultadoEnvidoVisible } from './EstadoCantos.tsx';
 import { ManoPropia } from './ManoPropia.tsx';
 import { Marcador } from './Marcador.tsx';
 import { Mesa } from './Mesa.tsx';
@@ -55,6 +55,7 @@ function FinPartida({ vista }: { vista: VistaJugador }) {
       <p className="sobretitulo">PARTIDA TERMINADA</p>
       <h1>{gano ? '¡Ganaste!' : 'Ganó el rival'}</h1>
       <p>Partida a {vista.objetivo} puntos</p>
+      <ResultadoEnvidoVisible vista={vista} />
       <div className="resultado-final">
         <span>Vos <strong>{vista.tantos[vista.jugador]}</strong></span>
         <span>Rival <strong>{vista.tantos[rival]}</strong></span>

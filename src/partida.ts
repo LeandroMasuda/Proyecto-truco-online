@@ -26,6 +26,10 @@ export interface EnvidoPendiente {
   puntosAlNoQuerer: number;
 }
 
+export type ResultadoEnvido =
+  | { tipo: 'querido'; ganador: Jugador; tantosGanador: number; puntos: number }
+  | { tipo: 'no-querido'; ganador: Jugador; puntos: number };
+
 export interface EstadoPartida {
   objetivo: Objetivo;
   tantos: [number, number];
@@ -41,6 +45,7 @@ export interface EstadoPartida {
   trucoPendiente: TrucoPendiente | null;
   envidoCerrado: boolean;
   envidoPendiente: EnvidoPendiente | null;
+  resultadoEnvido: ResultadoEnvido | null;
   ganadorRonda: Jugador | null;
   ganadorPartida: Jugador | null;
 }
@@ -73,6 +78,7 @@ export interface VistaJugador {
   trucoPendiente: TrucoPendiente | null;
   envidoCerrado: boolean;
   envidoPendiente: EnvidoPendiente | null;
+  resultadoEnvido: ResultadoEnvido | null;
   ganadorRonda: Jugador | null;
   ganadorPartida: Jugador | null;
 }
@@ -131,6 +137,7 @@ export function crearPartida(
     trucoPendiente: null,
     envidoCerrado: false,
     envidoPendiente: null,
+    resultadoEnvido: null,
     ganadorRonda: null,
     ganadorPartida: null,
   };
@@ -153,6 +160,7 @@ function clonarEstado(estado: EstadoPartida): EstadoPartida {
     envidoPendiente: estado.envidoPendiente === null
       ? null
       : { ...estado.envidoPendiente, cantos: [...estado.envidoPendiente.cantos] },
+    resultadoEnvido: estado.resultadoEnvido === null ? null : { ...estado.resultadoEnvido },
   };
 }
 
@@ -203,7 +211,8 @@ function valorFaltaEnvido(estado: EstadoPartida, ganador: Jugador): number {
 }
 
 function puntosEnvidoAceptado(estado: EstadoPartida, cantos: readonly CantoEnvido[], ganador: Jugador): number {
-  return valorCantosAceptados(cantos) + (cantos.includes('falta-envido') ? valorFaltaEnvido(estado, ganador) : 0);
+  if (cantos.includes('falta-envido')) return valorFaltaEnvido(estado, ganador);
+  return valorCantosAceptados(cantos);
 }
 
 function ganadorEnvido(estado: EstadoPartida): Jugador {
@@ -218,6 +227,7 @@ function validarSiguienteCantoEnvido(cantos: readonly CantoEnvido[], nuevo: Cant
   const cantidadEnvido = cantos.filter((canto) => canto === 'envido').length;
   const cantidadReal = cantos.filter((canto) => canto === 'real-envido').length;
   exigir(nuevo !== 'envido' || cantidadEnvido < 2, 'Solo se pueden cantar dos envidos.');
+  exigir(nuevo !== 'envido' || cantidadReal === 0, 'No se puede cantar envido después de real envido.');
   exigir(nuevo !== 'real-envido' || cantidadReal < 1, 'Solo se puede cantar un real envido.');
 }
 
@@ -229,10 +239,12 @@ function puntosRechazoEnvido(cantosPrevios: readonly CantoEnvido[]): number {
 function validarPuedeCantarEnvido(estado: EstadoPartida, jugador: Jugador): void {
   exigir(!estado.envidoCerrado, 'El envido ya está cerrado en esta ronda.');
   exigir(estado.historialBazas.length === 1, 'El envido solo se puede cantar en la primera baza.');
-  exigir(estado.historialBazas[0].cartas[jugador] === null, 'No se puede cantar envido después de jugar una carta.');
   if (estado.envidoPendiente !== null) {
     exigir(estado.envidoPendiente.debeResponder === jugador, 'No le corresponde responder el envido a ese jugador.');
-  } else if (estado.trucoPendiente !== null) {
+    return;
+  }
+  exigir(estado.historialBazas[0].cartas[jugador] === null, 'No se puede cantar envido después de jugar una carta.');
+  if (estado.trucoPendiente !== null) {
     exigir(estado.trucoPendiente.debeResponder === jugador,
       'Solo quien debe responder el truco puede interrumpirlo para cantar envido.');
   } else {
@@ -270,10 +282,22 @@ function responderEnvido(estado: EstadoPartida, jugador: Jugador, acepta: boolea
   estado.envidoPendiente = null;
   estado.envidoCerrado = true;
   if (!acepta) {
+    estado.resultadoEnvido = {
+      tipo: 'no-querido',
+      ganador: pendiente.cantadoPor,
+      puntos: pendiente.puntosAlNoQuerer,
+    };
     sumarPuntos(estado, pendiente.cantadoPor, pendiente.puntosAlNoQuerer);
   } else {
     const ganador = ganadorEnvido(estado);
-    sumarPuntos(estado, ganador, puntosEnvidoAceptado(estado, pendiente.cantos, ganador));
+    const puntos = puntosEnvidoAceptado(estado, pendiente.cantos, ganador);
+    estado.resultadoEnvido = {
+      tipo: 'querido',
+      ganador,
+      tantosGanador: envido(estado.manosOriginales[ganador]),
+      puntos,
+    };
+    sumarPuntos(estado, ganador, puntos);
   }
   if (estado.fase !== 'partida-terminada') estado.fase = faseActiva(estado);
 }
@@ -380,6 +404,11 @@ function irseAlMazo(estado: EstadoPartida, jugador: Jugador): void {
     const pendiente = estado.envidoPendiente;
     estado.envidoPendiente = null;
     estado.envidoCerrado = true;
+    estado.resultadoEnvido = {
+      tipo: 'no-querido',
+      ganador: pendiente.cantadoPor,
+      puntos: pendiente.puntosAlNoQuerer,
+    };
     sumarPuntos(estado, pendiente.cantadoPor, pendiente.puntosAlNoQuerer);
     if (estado.fase === 'partida-terminada') return;
   }
@@ -402,6 +431,7 @@ function repartir(estado: EstadoPartida, manos: [Carta[], Carta[]]): EstadoParti
   copia.trucoPendiente = null;
   copia.envidoCerrado = false;
   copia.envidoPendiente = null;
+  copia.resultadoEnvido = null;
   copia.ganadorRonda = null;
   return copia;
 }
@@ -466,6 +496,7 @@ export function verPartida(estado: EstadoPartida, jugador: Jugador): VistaJugado
     envidoPendiente: estado.envidoPendiente === null
       ? null
       : { ...estado.envidoPendiente, cantos: [...estado.envidoPendiente.cantos] },
+    resultadoEnvido: estado.resultadoEnvido === null ? null : { ...estado.resultadoEnvido },
     ganadorRonda: estado.ganadorRonda,
     ganadorPartida: estado.ganadorPartida,
   };

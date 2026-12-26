@@ -3,8 +3,8 @@ import type { VistaJugador } from '../../../src/partida.ts';
 
 function puedeCantarEnvido(vista: VistaJugador): boolean {
   if (vista.envidoCerrado || vista.historialBazas.length !== 1) return false;
-  if (vista.historialBazas[0].cartas[vista.jugador] !== null) return false;
   if (vista.envidoPendiente !== null) return vista.envidoPendiente.debeResponder === vista.jugador;
+  if (vista.historialBazas[0].cartas[vista.jugador] !== null) return false;
   if (vista.trucoPendiente !== null) return vista.trucoPendiente.debeResponder === vista.jugador;
   return vista.fase === 'jugando-baza' && vista.turno === vista.jugador;
 }
@@ -15,7 +15,7 @@ function cantosEnvidoDisponibles(vista: VistaJugador): AccionCliente[] {
   if (cantos.includes('falta-envido')) return [];
 
   const disponibles: AccionCliente[] = [];
-  if (cantos.filter((canto) => canto === 'envido').length < 2) {
+  if (!cantos.includes('real-envido') && cantos.filter((canto) => canto === 'envido').length < 2) {
     disponibles.push({ tipo: 'cantar-envido', canto: 'envido' });
   }
   if (!cantos.includes('real-envido')) {

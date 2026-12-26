@@ -28,6 +28,7 @@ function vista(overrides: Partial<VistaJugador> = {}): VistaJugador {
     trucoPendiente: null,
     envidoCerrado: false,
     envidoPendiente: null,
+    resultadoEnvido: null,
     ganadorRonda: null,
     ganadorPartida: null,
     ...overrides,
@@ -107,6 +108,39 @@ test('en envido pendiente muestra quiero/no quiero y solo las subidas que permit
   assert.equal(tiene(acciones, 'cantar-envido', 'falta-envido'), true);
   assert.equal(tiene(acciones, 'responder-truco'), false);
   assert.equal(tiene(acciones, 'irse-al-mazo'), true);
+});
+
+test('permite subir el envido pendiente aunque ya se haya jugado una carta propia', () => {
+  const acciones = accionesDisponibles(vista({
+    jugador: 0,
+    turno: 1,
+    fase: 'esperando-envido',
+    historialBazas: [{ cartas: [cartas[0], null], resultado: undefined }],
+    envidoPendiente: {
+      cantos: ['envido'],
+      cantadoPor: 1,
+      debeResponder: 0,
+      puntosAlNoQuerer: 1,
+    },
+  }));
+  assert.equal(tiene(acciones, 'cantar-envido', 'real-envido'), true);
+  assert.equal(tiene(acciones, 'responder-envido'), true);
+});
+
+test('no ofrece envido después de real envido', () => {
+  const acciones = accionesDisponibles(vista({
+    jugador: 0,
+    fase: 'esperando-envido',
+    envidoPendiente: {
+      cantos: ['real-envido'],
+      cantadoPor: 1,
+      debeResponder: 0,
+      puntosAlNoQuerer: 1,
+    },
+  }));
+  assert.equal(tiene(acciones, 'cantar-envido', 'envido'), false);
+  assert.equal(tiene(acciones, 'cantar-envido', 'real-envido'), false);
+  assert.equal(tiene(acciones, 'cantar-envido', 'falta-envido'), true);
 });
 
 test('falta envido es el último canto y el segundo jugador aún puede cantarlo tras la carta del mano', () => {

@@ -1,3 +1,4 @@
+import * as React from 'react';
 import type { VistaJugador } from '../../../src/partida.ts';
 
 const nombreEnvido: Record<string, string> = {
@@ -13,12 +14,31 @@ function nombreNivel(nivel: number): string {
   return 'Sin truco cantado';
 }
 
+export function ResultadoEnvidoVisible({ vista }: { vista: VistaJugador }) {
+  const resultado = vista.resultadoEnvido;
+  if (resultado === null) return null;
+
+  const nombreGanador = resultado.ganador === vista.jugador ? 'Vos' : 'El rival';
+  const verbo = resultado.ganador === vista.jugador ? 'ganaste' : 'ganó';
+  const sumar = resultado.ganador === vista.jugador ? 'sumaste' : 'sumó';
+  const puntos = `${resultado.puntos} ${resultado.puntos === 1 ? 'punto' : 'puntos'}`;
+
+  return (
+    <p className="resultado-envido" aria-live="polite">
+      {resultado.tipo === 'querido'
+        ? `${nombreGanador} ${verbo} el envido con ${resultado.tantosGanador} tantos y ${sumar} ${puntos}.`
+        : `Envido no querido: ${nombreGanador} ${resultado.ganador === vista.jugador ? 'sumás' : 'suma'} ${puntos}.`}
+    </p>
+  );
+}
+
 export function EstadoCantos({ vista }: { vista: VistaJugador }) {
   const envido = vista.envidoPendiente;
   const truco = vista.trucoPendiente;
   return (
     <section className="panel panel-cantos">
       <p className="sobretitulo">CANTOS</p>
+      <ResultadoEnvidoVisible vista={vista} />
       {envido !== null ? (
         <div>
           <h2>Envido pendiente</h2>
